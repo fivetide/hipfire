@@ -2757,24 +2757,26 @@ pub fn generate(
         min_p,
         // Raon: the AR producer adds the card's presence default to an unset
         // sampled request, so those are penalized as far as route selection
-        // (which speculators may serve them) is concerned.
+        // (which speculators may serve them) is concerned. The arch id gates
+        // the bundle downcast, so other models' requests never reach it.
         nonneutral_penalties: repeat_penalty != 1.0
             || presence_penalty != 0.0
             || frequency_penalty != 0.0
-            || m.raon().is_some_and(|b| {
-                crate::raon::RaonSampling {
-                    temp,
-                    top_p,
-                    top_k,
-                    min_p,
-                    repeat_penalty,
-                    repeat_window,
-                    presence_penalty,
-                    frequency_penalty,
-                    user_explicit: user_explicit_sampling,
-                }
-                .penalized_after_defaults(&b.config.generation)
-            }),
+            || (m.arch_id == hipfire_arch_raon::ARCH_ID
+                && m.raon().is_some_and(|b| {
+                    crate::raon::RaonSampling {
+                        temp,
+                        top_p,
+                        top_k,
+                        min_p,
+                        repeat_penalty,
+                        repeat_window,
+                        presence_penalty,
+                        frequency_penalty,
+                        user_explicit: user_explicit_sampling,
+                    }
+                    .penalized_after_defaults(&b.config.generation)
+                })),
         force_ar_chat: hipfire_config::developer_var("HIPFIRE_DFLASH_CHAT")
             .ok()
             .as_deref()
@@ -3017,6 +3019,7 @@ pub fn generate(
                 request_seed as u64,
                 reasoning_effort,
                 enable_thinking,
+                true,
             ) {
                 return;
             }
@@ -3177,6 +3180,7 @@ pub fn generate(
                 request_seed as u64,
                 reasoning_effort,
                 enable_thinking,
+                false,
             ) {
                 return;
             }
@@ -3425,6 +3429,7 @@ pub fn generate(
                 request_seed as u64,
                 reasoning_effort,
                 enable_thinking,
+                false,
             ) {
                 return;
             }
@@ -3504,6 +3509,7 @@ pub fn generate(
                 request_seed as u64,
                 reasoning_effort,
                 enable_thinking,
+                false,
             ) {
                 return;
             }
@@ -3583,6 +3589,7 @@ pub fn generate(
                 request_seed as u64,
                 reasoning_effort,
                 enable_thinking,
+                false,
             ) {
                 return;
             }
@@ -3732,6 +3739,7 @@ pub fn generate(
                 request_seed as u64,
                 reasoning_effort,
                 enable_thinking,
+                false,
             ) {
                 let _ = (budget_alert_at_tok, budget_alert_text);
                 return;
