@@ -12,13 +12,11 @@
 //! and reads and writes every lane in place ([`forward::forward_lane_rows`],
 //! the mixed-row epoch). Its rows are not bit-identical to the one-row
 //! decode (batched GEMMs and per-row positions in attention). Rows of the
-//! row-exact class (`serve.batch_exact`), a lone shared row, and loads
-//! without batched rows
-//! run the one-row decode instead (whole-step): the eager decode the legacy
-//! loop's captured graph replays byte-identically, with the lane's caches
-//! (non-owning views of its region) swapped in for the step. The resident
-//! caches keep their buffers, so the captured decode graph stays bound to
-//! them.
+//! row-exact class (`serve.batch_exact`), lone shared rows, sparse pairs,
+//! and loads without batched rows use the one-row decode instead: the eager
+//! decode the legacy loop's captured graph replays byte-identically, with
+//! the lane's caches swapped in for the step. These caches are non-owning
+//! views, so the resident buffers and their captured graph stay unchanged.
 //!
 //! A lane is never a conversation record ([`MeshLanes::keeps_records`]):
 //! decoded rows are not reused (`bundle.rs`), so a finished lane is freed.
@@ -30,7 +28,7 @@ use crate::forward;
 use crate::gemma4::{Gemma4State, Gemma4Weights};
 use hipfire_config::LaneRowExact;
 use hipfire_runtime::llama::KvCache;
-use hipfire_runtime::mesh_family::{DecodeOut, MeshLanes};
+use hipfire_runtime::mesh_family::{DecodeOut, LanePick, MeshLanes};
 use hipfire_runtime::multi_gpu::executor::Result;
 use hipfire_runtime::multi_gpu::Gpus;
 use rdna_compute::{DType, Gpu, GpuTensor};
@@ -187,6 +185,15 @@ impl Gemma4Bundle {
     pub fn engine_lanes_sampled(&self) -> Option<bool> {
         self.lanes.as_ref().map(|staged| staged.sampled)
     }
+
+    /// Whether all requests admitted to the staged lanes use the exact row.
+    pub fn engine_lanes_exact(&self) -> Option<bool> {
+        self.lanes.as_ref().map(|staged| {
+            !staged.mixed
+                || staged.exact == LaneRowExact::GreedySeeded
+                || (staged.exact == LaneRowExact::Greedy && !staged.sampled)
+        })
+    }
 }
 
 impl MeshLanes for Gemma4Bundle {
@@ -254,7 +261,11 @@ impl MeshLanes for Gemma4Bundle {
         Err(format!("gemma4 lane {tag} is not a conversation record"))
     }
 
-    fn step_lanes(&mut self, gpus: &mut Gpus, rows: &[(u64, u32, bool)]) -> Result<Vec<DecodeOut>> {
+    fn step_lanes(
+        &mut self,
+        gpus: &mut Gpus,
+        rows: &[(u64, u32, LanePick)],
+    ) -> Result<Vec<DecodeOut>> {
         let gpu = device(gpus)?;
         let Gemma4Bundle {
             config,
@@ -274,31 +285,39 @@ impl MeshLanes for Gemma4Bundle {
                     .ok_or_else(|| format!("no gemma4 lane holds request {tag}"))
             })
             .collect::<Result<Vec<_>>>()?;
-        // `logits` rows are sampled; the rest are greedy (argmax).
-        // ponytail: `seeded` keeps every row exact, unseeded sampled ones
-        // too: rows carry no seed flag. Pass it when unseeded rows matter.
         let mode = staged.exact;
-        let exact = |logits: bool| match mode {
+        let exact = |pick| match mode {
             LaneRowExact::Off => false,
-            LaneRowExact::Greedy => !logits,
+            LaneRowExact::Greedy => pick != LanePick::SampledLogits,
             LaneRowExact::GreedySeeded => true,
         };
         let shared: Vec<usize> = (0..rows.len()).filter(|&i| !exact(rows[i].2)).collect();
         let mut outs: Vec<Option<DecodeOut>> = rows.iter().map(|_| None).collect();
-        if staged.mixed && shared.len() >= 2 {
+        // A pair in a wider tile costs more than two one-row steps.
+        if staged.mixed
+            && shared.len() >= 2
+            && (shared.len() > 2 || shared.iter().all(|&i| lane_of[i] < 2))
+        {
             let lane_rows: Vec<_> = shared
                 .iter()
-                .map(|&i| (lane_of[i], rows[i].1, rows[i].2))
+                .map(|&i| (lane_of[i], rows[i].1, rows[i].2 != LanePick::Top1))
                 .collect();
             let mixed = step_mixed(config, weights, state, gpu, staged, &lane_rows)?;
             for (&i, out) in shared.iter().zip(mixed) {
                 outs[i] = Some(out);
             }
         }
-        for (i, &(_, token, logits)) in rows.iter().enumerate() {
+        for (i, &(_, token, pick)) in rows.iter().enumerate() {
             if outs[i].is_none() {
                 let out = step_one(
-                    config, weights, state, gpu, staged, lane_of[i], token, logits,
+                    config,
+                    weights,
+                    state,
+                    gpu,
+                    staged,
+                    lane_of[i],
+                    token,
+                    pick != LanePick::Top1,
                 )?;
                 outs[i] = Some(out);
             }

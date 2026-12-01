@@ -12,7 +12,9 @@ use crate::gpu_forward::Qwen4MeshHead;
 use crate::mesh_bindings::{Qwen4MeshBindings, Qwen4RankBand};
 use crate::program::qwen4_step_graph_with_output;
 use hipfire_dispatch::pipeline::step_graph::StepGraph;
-use hipfire_runtime::mesh_family::{DecodeOut, EpochInput, LaneWindow, MeshFamily, MeshLanes};
+use hipfire_runtime::mesh_family::{
+    DecodeOut, EpochInput, LanePick, LaneWindow, MeshFamily, MeshLanes,
+};
 use hipfire_runtime::multi_gpu::executor::{MeshStepBindings, Result};
 use hipfire_runtime::multi_gpu::Gpus;
 use hipfire_runtime::slot_batch::{
@@ -441,7 +443,11 @@ impl MeshLanes for Qwen4Bundle {
         Ok(())
     }
 
-    fn step_lanes(&mut self, gpus: &mut Gpus, rows: &[(u64, u32, bool)]) -> Result<Vec<DecodeOut>> {
+    fn step_lanes(
+        &mut self,
+        gpus: &mut Gpus,
+        rows: &[(u64, u32, LanePick)],
+    ) -> Result<Vec<DecodeOut>> {
         let gpu = device(gpus)?;
         let store = self.lanes().ok_or("Qwen4 lanes are not staged")?;
         if store.spec().is_some() {
@@ -500,8 +506,8 @@ impl MeshLanes for Qwen4Bundle {
         // plan is logits row `r`.
         let vocab = self.config.vocab_size;
         let mut rows_out = Vec::with_capacity(rows.len());
-        for &(tag, _, logits) in rows {
-            if !logits {
+        for &(tag, _, pick) in rows {
+            if pick == LanePick::Top1 {
                 rows_out.push(None);
                 continue;
             }
