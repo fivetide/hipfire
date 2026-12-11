@@ -39914,13 +39914,12 @@ impl Gpu {
 
     /// Exact-gfx1151 small-batch 4-bit G256 WMMA route (`*_gfx1151_xlds`, MQ4V2 and
     /// HFQ4G256/MQ4G256 v1): 1..=16 rows,
-    /// K % 256 == 0, eager or HipGraph capture; Redline replay recording keeps the
-    /// base contract. Exact gfx1151 only.
+    /// K % 256 == 0, eager, HipGraph capture and Redline replay recording (outputs are
+    /// byte-identical to the base kernels). Exact gfx1151 only.
     pub(crate) fn gfx1151_xlds_active(&self, batch_size: usize, k: usize) -> bool {
         self.flags.gfx1151_xlds
             && self.arch_caps.is_gfx1151()
             && self.arch == "gfx1151"
-            && !self.replay.is_recording()
             && (1..=16).contains(&batch_size)
             && k > 0
             && k % 256 == 0
