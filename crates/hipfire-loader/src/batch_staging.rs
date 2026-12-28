@@ -104,8 +104,7 @@ pub fn stage_continuous_batch(
     let mut out = BatchStaging::default();
     if let Some(req) = vmm {
         if requested > 1 {
-            // Engine-loop families that stage lanes through `ArchModel`
-            // (Gemma 4, LLaMA, Qwen2, dots-ocr, and eligible single-device DS4).
+            // Engine-loop families stage their lanes through `ArchModel`.
             let ds4 = m.arch_id == hipfire_arch_deepseek4::expert_source::DS4_ARCH_ID;
             let ds4_lanes_allowed = ds4_engine_lanes_allowed(
                 ds4,
@@ -126,6 +125,15 @@ pub fn stage_continuous_batch(
                 && !m.engine_lanes_declined
                 && ds4_lanes_allowed
             {
+                // Each LFM3 epoch needs one row per active lane.
+                let requested = if m.arch_id == hipfire_arch_lfm3::ARCH_ID {
+                    if req.row_budget < 2 {
+                        return Ok(out);
+                    }
+                    requested.min(req.row_budget)
+                } else {
+                    requested
+                };
                 let max_seq = m.max_seq;
                 let arch_key = m.state.as_deref().map_or("unknown", |s| s.arch_key());
                 let mut speculator = m.speculator.take();
