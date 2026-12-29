@@ -6384,18 +6384,40 @@ mod tests {
     fn lfm3_failed_lane_drain_quarantines_after_state_write() {
         let mut gpus = Gpus::single(rdna_compute::Gpu::init().unwrap(), 1);
         let mut runner = MeshRunner::new(gpus.mesh.clone()).unwrap();
-        let gpu = &mut gpus.devices[0];
-        const WIDTH: usize = 2048;
-        let state = gpu.zeros(&[WIDTH], rdna_compute::DType::F32).unwrap();
-        let update = gpu.upload_f32(&[2.0; WIDTH], &[WIDTH]).unwrap();
-        // A history scatter has already been submitted when the next launch fails.
-        gpu.memcpy_dtod_at_auto(&state.buf, 0, &update.buf, 0, WIDTH * size_of::<f32>())
+        let tokenizer =
+            Tokenizer::from_hf_json(r#"{"model":{"type":"BPE","vocab":{"x":0},"merges":[]}}"#)
+                .unwrap();
+        let mut model =
+            LoadedModel::skeleton(26, tokenizer, 2, 2, String::new(), Some("x".into()), None);
+        model.state = Some(Box::new(lane_admission::StubModel {
+            has_mesh: true,
+            bounds: None,
+            supports_mixed: false,
+            admits_mixed: false,
+            arch: "lfm3",
+        }));
+        let mut sched = ContinuousBatchScheduler::new(1, 128);
+        let mut lives = Vec::new();
+        let mut stdout = std::io::stdout();
+        let mut sep_prefill_tick = None;
+        let mut slices = Slices::default();
+        let error = {
+            let mut ctx = Ctx::of(
+                &mut lives,
+                128,
+                GenerationRoute::LfmAr,
+                &mut sched,
+                &mut model,
+                &mut runner,
+                &mut gpus,
+                &mut stdout,
+                &mut sep_prefill_tick,
+                &mut slices,
+            )
             .unwrap();
-        hip_bridge::arm_hip_fault("launch", 1);
-        let error = gpu.add_inplace_f32(&state, &update).unwrap_err();
-        assert!(format!("{error:?}").contains("injected launch failure"));
-        hip_bridge::arm_hip_fault("sync", 1);
-        drain_failed_lanes(GenerationRoute::LfmAr, "lfm3", &mut runner, &mut gpus);
+            ctx.step_lanes(&[]).err().expect("injected lane failure")
+        };
+        assert!(error.contains("injected launch failure"), "{error}");
         let reason = runner.quarantined().unwrap();
         assert!(
             reason.contains("lane drain:") && reason.contains("injected sync failure"),
@@ -6419,6 +6441,7 @@ mod tests {
             pub(super) bounds: Option<(usize, usize)>,
             pub(super) supports_mixed: bool,
             pub(super) admits_mixed: bool,
+            pub(super) arch: &'static str,
         }
 
         impl MeshLanes for StubModel {
@@ -6460,14 +6483,36 @@ mod tests {
             }
             fn step_lanes(
                 &mut self,
-                _: &mut Gpus,
+                gpus: &mut Gpus,
                 _: &[(u64, u32, LanePick)],
             ) -> Result<Vec<DecodeOut>, String> {
-                Err("lane submission".into())
+                if self.arch == "lfm3" {
+                    let gpu = &mut gpus.devices[0];
+                    const WIDTH: usize = 2048;
+                    let state = gpu.zeros(&[WIDTH], rdna_compute::DType::F32).unwrap();
+                    let update = gpu.upload_f32(&[2.0; WIDTH], &[WIDTH]).unwrap();
+                    gpu.memcpy_dtod_at_auto(
+                        &state.buf,
+                        0,
+                        &update.buf,
+                        0,
+                        WIDTH * std::mem::size_of::<f32>(),
+                    )
+                    .unwrap();
+                    hip_bridge::arm_hip_fault("launch", 1);
+                    let error = gpu.add_inplace_f32(&state, &update).unwrap_err();
+                    assert!(format!("{error:?}").contains("injected launch failure"));
+                    hip_bridge::arm_hip_fault("sync", 1);
+                    Err(format!("{error:?}"))
+                } else {
+                    Err("lane forward failed".into())
+                }
             }
+
             fn trim_window(&mut self, _: &mut Gpus, _: u64, _: usize) -> Result<(), String> {
                 Err("trim submission".into())
             }
+
             fn free_lane(&mut self, _: u64) {}
         }
 
@@ -6573,7 +6618,7 @@ mod tests {
                 16
             }
             fn arch_key(&self) -> &'static str {
-                "stub"
+                self.arch
             }
             fn kv_cache_mut(&mut self) -> Option<&mut KvCache> {
                 None
@@ -6608,6 +6653,7 @@ mod tests {
                 bounds: None,
                 supports_mixed: false,
                 admits_mixed: false,
+                arch: "stub",
             }));
             model
         }
@@ -6822,6 +6868,7 @@ mod tests {
                 bounds: None,
                 supports_mixed: false,
                 admits_mixed: false,
+                arch: "stub",
             }));
             let mut sched = ContinuousBatchScheduler::new(2, 128);
             let mut stdout = std::io::stdout();
@@ -7020,6 +7067,7 @@ mod tests {
             bounds: Some((64, 256)),
             supports_mixed: true,
             admits_mixed: true,
+            arch: "stub",
         };
         assert!(supports_mixed_for_state(
             GenerationRoute::Gemma4Ar,
@@ -7061,6 +7109,7 @@ mod tests {
             bounds: None,
             supports_mixed: false,
             admits_mixed: true,
+            arch: "stub",
         };
         assert!(!supports_mixed_for_state(
             GenerationRoute::Qwen4Ar,
@@ -7109,6 +7158,7 @@ mod tests {
             bounds: Some((64, 256)),
             supports_mixed: true,
             admits_mixed: false,
+            arch: "stub",
         };
         assert!(!supports_mixed_for_state(
             GenerationRoute::Gemma4Ar,
