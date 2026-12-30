@@ -1476,6 +1476,7 @@ impl Driver {
                     self.core.release_resident();
                 }
                 _ if keeps_records
+                    && !live.invalidated
                     && (self.route != GenerationRoute::LfmAr
                         || m.arch_id != 26
                         || retain_lfm3_record(
