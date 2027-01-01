@@ -398,8 +398,16 @@ impl LocalLaneRank<'_> {
             arm_lane_verify(bundle, gpu, &mut **lane, vl)?;
         }
 
-        let handback =
-            handback_due && hidden.is_none() && layer_capture.is_none() && lanes[0].spec.is_none();
+        // A lone lane that carries an image turn never hands back: the
+        // handback swaps in only the trunk state, so an image lane would
+        // decode with text RoPE (HIPF-2291 N1). Unreachable today (the
+        // [`lane_handback_admitted`] gate allows gfx1201 + the 35B only,
+        // and the 35B has no vision sidecar), but defensive.
+        let handback = handback_due
+            && hidden.is_none()
+            && layer_capture.is_none()
+            && lanes[0].spec.is_none()
+            && lanes[0].image.is_none();
         if handback {
             let started = std::time::Instant::now();
             bundle
