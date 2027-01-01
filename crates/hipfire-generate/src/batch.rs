@@ -3058,6 +3058,10 @@ pub(crate) fn request_tools_batchable(msg: &serde_json::Value) -> bool {
 /// a load without adaptive KV. `allow_image` lifts only the image refusal:
 /// the Qwen4 promotion permit uses it for an image turn whose fn-lane route
 /// carries the mRoPE state (HIPF-1625). Lane admission still passes false.
+/// The two opt-ins are independent and combine as a union: `images` (a
+/// family opt-in, an engine route that takes image turns) and `allow_image`
+/// (the promotion permit) each lift the image refusal on their own, so an
+/// image request is admitted when either holds (HIPF-2291 N8).
 fn lane_request_shape_ok(
     msg: &serde_json::Value,
     m: &LoadedModel,
@@ -3825,6 +3829,24 @@ pub fn drive_staged_continuous_batch(
     }
 }
 
+/// The image-turn promotion permit of [`arm_promotion`] as a pure
+/// predicate over the facts the daemon reads off the request and the load:
+/// continuous batching serves and is wider than one request, the request
+/// carries an image on the wire, the model is a Qwen4 with a lane store,
+/// and the request passes the shared lane shape checks with the image
+/// refusal lifted. Pure so the A5-A7 mutants (a dropped conjunct) die on a
+/// CPU test without a Qwen4 bundle (HIPF-2291 S2); A6 matters most: an
+/// image turn on a daemon that opted out of batching must not get a permit.
+fn image_promotion_permit(
+    serve_continuous_batch: bool,
+    continuous_batch_size: usize,
+    wire_has_image: bool,
+    qwen4_lanes: bool,
+    shape_ok: bool,
+) -> bool {
+    serve_continuous_batch && continuous_batch_size > 1 && wire_has_image && qwen4_lanes && shape_ok
+}
+
 /// Daemon, right before a singleton `generate()`: grant promotion when the
 /// request could have joined the VMM batch (`armed` = VMM route active and a
 /// scheduler staged, and the request VMM-eligible), else clear it. The
@@ -3856,11 +3878,13 @@ pub fn arm_promotion(
     // state (HIPF-1625), so the image refusal of lane admission does not
     // apply to the promotion permit. Every other shape check still applies,
     // and admission of a new image request into a lane stays closed.
-    let image_promotion = serve_continuous_batch
-        && continuous_batch_size > 1
-        && hipfire_engine::prompt::wire_has_image(msg)
-        && m.qwen4().is_some_and(|b| b.lanes().is_some())
-        && lane_request_shape_ok(msg, m, false, false, true);
+    let image_promotion = image_promotion_permit(
+        serve_continuous_batch,
+        continuous_batch_size,
+        hipfire_engine::prompt::wire_has_image(msg),
+        m.qwen4().is_some_and(|b| b.lanes().is_some()),
+        lane_request_shape_ok(msg, m, false, false, true),
+    );
     let permit = (armed
         && !request_sets_min_tokens(msg)
         && m.qwen4().is_none_or(|b| {
@@ -9731,6 +9755,12 @@ mod tests {
                 lane_request_shape_ok(&image, &model, false, false, true),
                 "{image}"
             );
+            // The family opt-in admits independently of the permit: the two
+            // opt-ins combine as a union (HIPF-2291 N8).
+            assert!(
+                lane_request_shape_ok(&image, &model, false, true, false),
+                "{image}"
+            );
             for (other, refused) in [
                 ("tools", json!([{"type": "function"}])),
                 ("logprobs", json!(true)),
@@ -9745,6 +9775,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The image promotion permit needs every conjunct (HIPF-2291 S2): the
+    /// A5-A7 mutants each drop one, and each dropped conjunct flips a row
+    /// here. A6 matters most: an image turn on a daemon that opted out of
+    /// continuous batching (off, or sized one) must not get a permit.
+    #[test]
+    fn image_promotion_permit_requires_every_conjunct() {
+        // Every fact holds: the permit is granted.
+        assert!(image_promotion_permit(true, 4, true, true, true));
+        // A6: batching off or not wider than one refuses.
+        assert!(!image_promotion_permit(false, 4, true, true, true));
+        assert!(!image_promotion_permit(true, 1, true, true, true));
+        assert!(!image_promotion_permit(true, 0, true, true, true));
+        // No image on the wire: this permit is not the request's route.
+        assert!(!image_promotion_permit(true, 4, false, true, true));
+        // Not a Qwen4 with a lane store.
+        assert!(!image_promotion_permit(true, 4, true, false, true));
+        // The shared shape checks refuse (tools, logprobs, stop, ...).
+        assert!(!image_promotion_permit(true, 4, true, true, false));
     }
 
     #[test]
