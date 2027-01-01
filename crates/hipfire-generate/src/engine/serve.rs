@@ -3812,6 +3812,9 @@ impl Batch for Ctx<'_> {
         let BatchLane::Running(lane) = &self.sched.lanes[idx] else {
             return Err("a parked request's lane is not running".into());
         };
+        if self.lives[idx].is_none() {
+            return Err("park of a missing request".into());
+        }
         let lanes = self
             .state
             .engine_lanes()
@@ -4029,6 +4032,12 @@ impl Batch for Ctx<'_> {
             return Err("a parked speculative request was not at a window boundary".into());
         }
         let remaining = run.remaining();
+        if self.lives[idx].is_none() {
+            return Err("park of a missing request".into());
+        }
+        if run.draft.is_none() {
+            return Err("a window lane needs a drafter".into());
+        }
         let lanes = self
             .state
             .mesh_family()
