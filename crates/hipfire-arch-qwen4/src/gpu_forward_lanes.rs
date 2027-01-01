@@ -3840,6 +3840,16 @@ fn forward_wave_ep(
     })
 }
 
+/// The mRoPE state a segment's QSA op rotates with: the state of the
+/// segment's first lane, `Some` exactly on the lanes that carry an image
+/// turn. The selection lives in this helper, not at the call site, so it
+/// is CPU-testable without a GPU tensor (`QsaMrope` borrows one) and the
+/// G1 mutant (always lane 0's state) dies on that test wherever it is
+/// applied (HIPF-2291 S1).
+fn seg_mrope<T: Copy>(mropes: &[Option<T>], seg: &Segment) -> Option<T> {
+    mropes[seg.first_lane]
+}
+
 fn forward_lanes_scoped(
     gpu: &mut Gpu,
     fwd: &mut Qwen4GpuForward,
@@ -5499,7 +5509,7 @@ fn forward_lanes_scoped(
                                 // The lane's own mRoPE state: an image lane
                                 // rotates at kv_pos + rope_delta and pools its
                                 // indexer keys with its three-axis positions.
-                                mrope: mropes[seg.first_lane],
+                                mrope: seg_mrope(&mropes, seg),
                                 input_width: dims.hidden,
                                 trunk_a4: fwd.trunk_a4.get(layer).copied().unwrap_or(0),
                                 phase,
@@ -6323,6 +6333,29 @@ impl Qwen4Bundle {
 mod tests {
     use super::*;
     use crate::weights::Qwen4BandScope;
+
+    /// G1 kill (HIPF-2291 S1): a segment's QSA op rotates with its own
+    /// first lane's mRoPE state, never lane 0's. Lane 0 is a text lane
+    /// here and lane 2 carries the image turn, so the G1 mutant (always
+    /// lane 0's state) hands the image segment `None` and fails this test
+    /// on the CPU, with no GPU and no mutant run. `begin` is deliberately
+    /// not 0 and not a valid lane index, so a selection by row offset
+    /// instead of by lane panics instead of passing.
+    #[test]
+    fn seg_mrope_selects_the_segments_first_lane() {
+        let mropes = [None, None, Some(7u32), Some(9u32)];
+        let seg = |begin, first_lane| Segment {
+            begin,
+            rows: 4,
+            first_lane,
+        };
+        assert_eq!(seg_mrope(&mropes, &seg(0, 0)), None);
+        assert_eq!(seg_mrope(&mropes, &seg(16, 2)), Some(7));
+        assert_eq!(seg_mrope(&mropes, &seg(20, 3)), Some(9));
+        // A text-only step: no lane carries an image turn.
+        let text_only = [None::<u32>; 4];
+        assert_eq!(seg_mrope(&text_only, &seg(4, 1)), None);
+    }
 
     #[test]
     fn production_policy_round_trips_through_describe_and_parse() {
