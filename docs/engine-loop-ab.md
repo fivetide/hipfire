@@ -747,7 +747,9 @@ rows; legacy fn-lanes are not row-exact by default):
 - **cache:** every multi-turn follow-up reuses at least the `ref` arm's
   `cached_tokens`, and at k>1 at least the same request at k=1
   (`cache_below_c1`; legacy-noslots reuses nothing at k>1, so only C1 sees a
-  lost lane record, Loki HIPF-586 S3). A daemon refusal log names the record
+  lost lane record, Loki HIPF-586 S3). `cache_below_c1` skips a follow-up
+  whose earlier turn is in `c1_ne_cn`: its prompt is not the C1 prompt (the
+  same rule as HIPF-931 S1, HIPF-2294). A daemon refusal log names the record
   owner, not the consumer. Its tag is `refusals_unmapped` and exempts nothing.
   `cache_hits` counts paired follow-ups from cells that both arms validated.
   It is `null` when there is no such measurement. Zero engine hits on measured

@@ -2694,6 +2694,20 @@ def conc_self_test():
     assert "engine-noslots: drifted k>1 requests over 50%" in dj(follow_up, {**lane_drift, "lane_drift_max_frac": 0.5})["fails"]
     legal = dj(follow_up, {**lane_drift, "lane_drift_max_frac": 0.9})
     assert legal["ok"] and legal["engine"]["engine-noslots"]["lane_drift"]["c1_ne_cn"] == 2, legal
+    # cache_below_c1 skips that follow-up too: its prompt is not the C1 prompt (HIPF-2294). Legacy
+    # reuses nothing at k>1, so only C1 can see the shorter reuse; an equal turn 0 keeps the check.
+    def reused(n):
+        return lambda a: a["reqs"]["multiturn/4/1/0/1"]["done"].update(cached_tokens=n)
+    leg0 = spec_arm("legacy")
+    reused(0)(leg0)
+    def cache_j(*mutations):
+        eng = shared(lambda a: [m(a) for m in mutations])
+        return cj(eng=eng, leg=leg0, batch=spec_arm("legacy"), c={**lane_drift, "lane_drift_max_frac": 0.9})
+    skipped = cache_j(follow_up, reused(2))["engine"]["engine-noslots"]
+    assert skipped["cache_below_c1"] == [] and skipped["lane_drift"]["c1_ne_cn"] == 2, skipped
+    kept = cache_j(reused(2))
+    assert kept["engine"]["engine-noslots"]["cache_below_c1"] == ["multiturn/4/1/0/1"], kept
+    assert "engine-noslots: cached_tokens < C1 1" in kept["fails"], kept["fails"]
     # the exemption keys on the same conversation: another conversation's follow-up is still checked
     def two_prompts(a):
         for key in list(a["reqs"]):
@@ -5098,9 +5112,14 @@ def judge_conc(arms, c, expect_engine, eos_ids=(), legacy_spec_eos=False):
         follow = [k for k in reqs if k.startswith("multiturn/") and not k.endswith("/0")]
         paired = [k for k in follow if k in rr]
         r["cache_below_ref"] = sorted(k for k in paired if cached(reqs[k]) < cached(rr[k]))
-        # vs C1: legacy-noslots reuses nothing at k>1, so only C1 sees a lost record (Loki HIPF-586 S3)
+        # vs C1: legacy-noslots reuses nothing at k>1, so only C1 sees a lost record (Loki HIPF-586 S3).
+        # A follow-up whose earlier turn drifted (in c1_ne_cn) has another prompt than its C1 twin,
+        # so the two reuse counts compare different prompts: skip it, as the per-request drift check
+        # does (HIPF-931 S1). The drifted turn itself still fails or counts (HIPF-2294).
+        drifted_before = lambda k: any(f"{k.rsplit('/', 1)[0]}/{t}" in r["c1_ne_cn"]
+                                       for t in range(int(k.rsplit("/", 1)[1])))
         r["cache_below_c1"] = [] if baseline_only else sorted(
-            k for k in follow if k.split("/")[1] != "1"
+            k for k in follow if k.split("/")[1] != "1" and not drifted_before(k)
             and at(k, 1) in reqs and cached(reqs[k]) < cached(reqs[at(k, 1)]))
         r["refused"] = []
         r["refusals_unmapped"] = a.get("refusals_unmapped", [])
