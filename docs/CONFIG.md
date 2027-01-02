@@ -1038,8 +1038,12 @@ side adds no second bound against an error of the pool estimate. The cap
 counting parked pages twice on hosts where the KFD room term binds and on
 pre-patch kernels. The credit fails closed (HIPF-2271): it is 0 unless the
 backing is known GTT (a readable carve-out below the device total) and the
-GTT census was fully read, and the pool estimate is 0 when the census is
-unreadable. The pool estimate subtracts a 4 GiB allowance for untracked
+GTT census read every existing amdgpu counter. Without a census, the pool
+estimate is 0. The census skips a card that has no `mem_info_gtt_used`
+counter: a non-amdgpu DRM card, for example i915 or xe (HIPF-2297 S1). There
+is no census when `/sys/class/drm` is unreadable, when no amdgpu card is
+present, or when an existing counter does not read or parse.
+The pool estimate subtracts a 4 GiB allowance for untracked
 kernel memory, measured once on a 5-card gfx1201 host (2.76 GiB). On halo
 the allowance holds in every recorded sample: whenever the parked pool was
 absorbed by a live load (2027-01-01 05:27:53Z to 05:41:31Z, arm 1 of the
