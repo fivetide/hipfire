@@ -426,28 +426,40 @@ def engine_rust(name: str) -> str:
     return name.replace("__", ".") + "()" if "__" in name else name
 
 
+# A string literal (kept), or a comment or a char literal: engine_code blanks these,
+# so that a bracket or a quote in them does not count.
+RUST_SKIP = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*.*?\*/|\'(?:[^\'\\\n]|\\.[^\'\n]*)\'', re.S)
+
+
 def engine_code(src: str):
     """ENGINE_ROUTES, the terms of `auto_runs_engine`, and gate(terms): the arches
     on which `auto_runs_engine` returns true when exactly these terms are true
     (`any`: every arch). A term is a parameter of `auto_runs_engine`, or a call
     `p.name()` on the parameter `p` of an `is_some_and` closure. Raises
     ValueError on a shape it cannot read, and on a name that is not a term."""
+
+    def pair(text: str, start: int) -> int:
+        try:
+            return balanced(text, start)
+        except IndexError:  # `balanced` ran past the end
+            raise ValueError(f"unbalanced brackets after `{' '.join(text[start : start + 40].split())}`") from None
+
+    src = RUST_SKIP.sub(lambda m: m[0] if m[0][0] == '"' else re.sub(r"\S", " ", m[0]), src)
     routes = re.search(r"\bconst\s+ENGINE_ROUTES\b[^=]*=\s*&\[(.*?)\];", src, re.S)
     fn = re.search(r"\bfn auto_runs_engine\s*\(", src)
     if not routes or not fn:
         raise ValueError("no `const ENGINE_ROUTES` or `fn auto_runs_engine`")
-    params = split_args(src[fn.end() : balanced(src, fn.end() - 1) - 1])
+    params = split_args(src[fn.end() : pair(src, fn.end() - 1) - 1])
     names = {param.split(":")[0].split()[-1] for param in params} - {"gpu_arch"}
     open_at = src.index("{", fn.end())
-    body = re.sub(r"//[^\n]*", "", src[open_at + 1 : balanced(src, open_at) - 1])
-    *lets, expr = body.split(";")
+    *lets, expr = src[open_at + 1 : pair(src, open_at) - 1].split(";")
     for let in reversed(lets):  # from the last let up: a let can use or shadow an earlier one
         m = re.fullmatch(r"\s*let\s+(\w+)\s*=\s*(.+?)\s*", let, re.S)
         if not m:
             raise ValueError(f"cannot read `{let.strip()}`")
         expr = re.sub(rf'(?<!")\b{m.group(1)}\b(?!")', f"({m.group(2)})", expr)
     while m := re.search(r"(\w+)\.is_some_and\(", expr):  # x.is_some_and(|p| e) -> (x and (e))
-        close = balanced(expr, m.end() - 1)
+        close = pair(expr, m.end() - 1)
         closure = re.fullmatch(r"\s*\|(\w+)\|(.*)", expr[m.end() : close - 1], re.S)
         if not closure:
             raise ValueError(f"cannot read the closure of `{m.group(1)}.is_some_and`")
@@ -518,13 +530,17 @@ def engine_errors(frags: list[dict], src: str) -> list[str]:
 
 
 def self_test() -> int:
-    """Plant each (c) defect into a small mod.rs and fragment pair."""
+    """Plant each (c) defect into a small mod.rs and fragment pair. The clean
+    mod.rs has a route in a comment, a bracket and a quote in a comment, and a
+    bracket in a char literal: none of these counts."""
     src = """const ENGINE_ROUTES: &[crate::ar::GenerationRoute] = &[
     crate::ar::GenerationRoute::AAr,
+    // crate::ar::GenerationRoute::CAr,
     crate::ar::GenerationRoute::BAr,
 ];
 fn auto_runs_engine(a: bool, b: Option<&P>, gpu_arch: &str) -> bool {
-    let gfx1151 = gpu_arch == "gfx1151"; // a comment
+    let gfx1151 = gpu_arch == "gfx1151"; // a comment with ( and "
+    let _open = '(';
     (a && gfx1151)
         || b.is_some_and(|p| p.is_x() || (gfx1151 && p.is_y()))
 }
@@ -557,6 +573,7 @@ fn auto_runs_engine(a: bool, b: Option<&P>, gpu_arch: &str) -> bool {
             {"a.md": a.replace("auto gfx1151", "auto gfx1100")},
             src.replace("    let gfx1151", '    let gfx1151 = gpu_arch == "gfx1100";\n    let gfx1151', 1),
         ),
+        ("unbalanced brackets", {}, src.replace("(a && gfx1151)", "((a && gfx1151)")),
     ]
     for want, changed, code in cases:
         got_frags, got = engine_fragments({"a.md": a, "b.md": b, **changed})
