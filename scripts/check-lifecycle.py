@@ -418,7 +418,7 @@ def engine_block(frags: list[dict]) -> str:
 
 
 def engine_term(word: str) -> str:
-    """A method-call term as one name: `p.is_flash_next()` -> `p__is_flash_next`."""
+    """A term of an `auto` line as one name: `p.is_flash_next()` -> `p__is_flash_next`."""
     return re.sub(r"\b(\w+)\.(\w+)\(\)", r"\1__\2", word)
 
 
@@ -429,24 +429,36 @@ def engine_rust(name: str) -> str:
 def engine_code(src: str):
     """ENGINE_ROUTES, the terms of `auto_runs_engine`, and gate(terms): the arches
     on which `auto_runs_engine` returns true when exactly these terms are true
-    (`any`: every arch). Raises ValueError on a shape it cannot read."""
+    (`any`: every arch). A term is a parameter of `auto_runs_engine`, or a call
+    `p.name()` on the parameter `p` of an `is_some_and` closure. Raises
+    ValueError on a shape it cannot read, and on a name that is not a term."""
     routes = re.search(r"\bconst\s+ENGINE_ROUTES\b[^=]*=\s*&\[(.*?)\];", src, re.S)
     fn = re.search(r"\bfn auto_runs_engine\s*\(", src)
     if not routes or not fn:
         raise ValueError("no `const ENGINE_ROUTES` or `fn auto_runs_engine`")
+    params = split_args(src[fn.end() : balanced(src, fn.end() - 1) - 1])
+    names = {param.split(":")[0].split()[-1] for param in params} - {"gpu_arch"}
     open_at = src.index("{", fn.end())
     body = re.sub(r"//[^\n]*", "", src[open_at + 1 : balanced(src, open_at) - 1])
     *lets, expr = body.split(";")
-    for let in lets:
+    for let in reversed(lets):  # from the last let up: a let can use or shadow an earlier one
         m = re.fullmatch(r"\s*let\s+(\w+)\s*=\s*(.+?)\s*", let, re.S)
         if not m:
             raise ValueError(f"cannot read `{let.strip()}`")
         expr = re.sub(rf'(?<!")\b{m.group(1)}\b(?!")', f"({m.group(2)})", expr)
     while m := re.search(r"(\w+)\.is_some_and\(", expr):  # x.is_some_and(|p| e) -> (x and (e))
         close = balanced(expr, m.end() - 1)
-        inner = re.sub(r"^\s*\|\w+\|", "", expr[m.end() : close - 1])
+        closure = re.fullmatch(r"\s*\|(\w+)\|(.*)", expr[m.end() : close - 1], re.S)
+        if not closure:
+            raise ValueError(f"cannot read the closure of `{m.group(1)}.is_some_and`")
+        p, inner = closure.groups()
+        calls = rf"\b{p}\.(\w+)\(\)"  # each call `p.name()` is the term `p__name`
+        names |= {f"{p}__{call}" for call in re.findall(calls, inner)}
+        inner = re.sub(calls, rf"{p}__\1", inner)
+        if re.search(rf"\b{p}\b", inner):
+            raise ValueError(f"cannot read `{p}` outside a call `{p}.name()`")
         expr = f"{expr[: m.start()]}({m.group(1)} and ({inner})){expr[close:]}"
-    expr = re.sub(r"!(?!=)", " not ", engine_term(expr).replace("||", " or ").replace("&&", " and "))
+    expr = re.sub(r"!(?!=)", " not ", expr.replace("||", " or ").replace("&&", " and "))
     try:
         tree = ast.parse(f"({expr})", mode="eval").body  # the parentheses join its lines
     except SyntaxError as e:
@@ -458,7 +470,7 @@ def engine_code(src: str):
             return all(values) if isinstance(node.op, ast.And) else any(values)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             return not ev(node.operand, on, arch)
-        if isinstance(node, ast.Name) and node.id != "gpu_arch":
+        if isinstance(node, ast.Name) and node.id in names:
             return node.id in on
         if (
             isinstance(node, ast.Compare)
@@ -533,6 +545,18 @@ fn auto_runs_engine(a: bool, b: Option<&P>, gpu_arch: &str) -> bool {
         ("c is not a term", {"a.md": a.replace(": a\n", ": a c\n")}, src),
         ("label line and body lines", {"a.md": a.replace("\n  one\n  two.", "")}, src),
         ("cannot read", {}, src.replace("(a && gfx1151)", "match a { _ => a }")),
+        # A call on no closure parameter is no term, also when a fragment names it (HIPF-2337 B1).
+        (
+            "cannot evaluate `gpu_arch.is_empty()`",
+            {"a.md": a.replace("auto gfx1151: a\n", "auto any: a gpu_arch.is_empty()\n")},
+            src.replace("(a && gfx1151)", "(a && gfx1151) || gpu_arch.is_empty()"),
+        ),
+        # The last of two lets with one name is the one that counts.
+        (
+            "gives gfx1151",
+            {"a.md": a.replace("auto gfx1151", "auto gfx1100")},
+            src.replace("    let gfx1151", '    let gfx1151 = gpu_arch == "gfx1100";\n    let gfx1151', 1),
+        ),
     ]
     for want, changed, code in cases:
         got_frags, got = engine_fragments({"a.md": a, "b.md": b, **changed})

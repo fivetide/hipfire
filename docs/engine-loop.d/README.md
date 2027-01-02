@@ -28,11 +28,12 @@ auto gfx1151: maple
   variant can be in more than one fragment.
 - `auto <gate>: <term>...`: one line for each kind of load that
   `generation.engine_loop = "auto"` runs on the engine loop. The terms are the
-  parameters of `auto_runs_engine` that are true for such a load, and the
-  method calls in its body, for example `qwen4 p.is_flash_next()`. `<gate>` is
-  `any` when `auto_runs_engine` then returns true on every arch. Else it is
-  the arches on which it returns true, for example `gfx1151`. A family
-  without an `auto` line keeps its legacy loop under `auto`.
+  terms of `auto_runs_engine` that are true for such a load. A term is a
+  parameter of `auto_runs_engine`, or a call `p.name()` on the parameter `p`
+  of an `is_some_and` closure, for example `qwen4 p.is_flash_next()`.
+  `<gate>` is `any` when `auto_runs_engine` then returns true on every arch.
+  Else it is the arches on which it returns true, for example `gfx1151`. A
+  family without an `auto` line keeps its legacy loop under `auto`.
 - The label line names the family. Change it only when the family gets a new
   name. The list shows the label line, then the body lines as one line, with a
   blank line between two families. Thus a change to the body of one family, or
@@ -54,6 +55,9 @@ cases:
 - A term of `auto_runs_engine` is in no `auto` line, or an `auto` line names
   a term that `auto_runs_engine` does not have.
 - The gate of an `auto` line is not the gate that `auto_runs_engine` gives.
+- The check cannot read `auto_runs_engine`, for example a name that is not a
+  term, or a `match`. Then change the function, or extend `engine_code` in
+  the script.
 
 The check does not read the bullet text. The reviewer compares it with the
 code.
