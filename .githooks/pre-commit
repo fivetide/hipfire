@@ -52,12 +52,13 @@ fi
 
 # ── regenerate generated files (commits touching their inputs, GPU-free, ~15s) ──
 # Crate maps, the developer call-site golden, the CONFIG.md lifecycle table and
-# the env-vars.md inventory are derived from the tree: regenerate them and stage
-# what changed, so their drift gates below and in CI pass without hand edits.
+# engine-loop routes list (from docs/engine-loop.d) and the env-vars.md inventory
+# are derived from the tree: regenerate them and stage what changed, so their
+# drift gates below and in CI pass without hand edits.
 # Cargo-built goldens (flags defaults, TUI snapshots) regenerate only when the
 # staged diff touches their inputs. Note: a regenerated file is staged whole.
 # Bypass with SKIP_REGEN=1.
-if [[ -z "${SKIP_REGEN:-}" ]] && echo "$CHANGED" | grep -qE '\.(rs|py|sh|toml)$|map\.md$|^docs/(CONFIG|env-vars)\.md$'; then
+if [[ -z "${SKIP_REGEN:-}" ]] && echo "$CHANGED" | grep -qE '\.(rs|py|sh|toml)$|map\.md$|^docs/(CONFIG|env-vars)\.md$|^docs/engine-loop\.d/'; then
     echo "=== Regenerate generated files ===" >&2
     if ! regen_out=$(cargo xtask regen --staged); then
         echo "" >&2

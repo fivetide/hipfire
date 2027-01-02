@@ -277,7 +277,7 @@ Process-wide scalar policy is typed as well:
 | `hardware.uniform_vram_tolerance_gb` | `null` | Free-VRAM spread override; unset uses the compiled default. |
 | `generation.loop_guard_threshold` | `0` | Repeated 4-gram count that forces EOS; zero disables. |
 | `generation.loop_guard_window` | `256` | Token window inspected by the loop guard. |
-| `generation.engine_loop` | `"auto"` | `auto`, `engine` or `legacy` (G12). The shared engine loop over the mesh executor serves these allowlisted routes: Qwen4 AR (text and, without a drafter, one-image Flash-Next turns) and Qwen4 MTP / DFlash2 on a Single load, Qwen3.5 text AR, DFlash and MTP on one device (arch 5 and arch 6), Qwen3.5-VL image turns on one device without a drafter (singleton, and with `serve.vmm_batch` on the N-request scheduler, where an image conversation parks in a lane with its 3D M-RoPE phases), Gemma 4 AR and EAGLE, Inkling-2-Mini AR and its DFlash 2 / DSpark speculation on one device, Raon-1-mini AR and DFlash2 on one device, LLaMA AR and spec (arch 0 and arch 1), Qwen2 AR and spec (arch 7), MiniMax-M2 AR and n-gram (arch 10), LFM2.5 dense and MoE text AR and n-gram and LFM2-VL image AR (arch 11), singleton LFM3 text AR (arch 26, text-only loads), dots-ocr (arch 8, text and image), Maple-Preview AR (arch 15), and Muse Glimmer AR and its inline DFlash (arch 14). DeepSeek V4 AR on one device uses the engine with the G9 forward. With `serve.vmm_batch`, Qwen4, Qwen3.5 (AR loads, and greedy DFlash and MTP window lanes on the engine lane store), Gemma 4, Inkling-2-Mini, LLaMA, Qwen2, MiniMax-M2, LFM2.5 text, dots-ocr, Maple-Preview, DeepSeek V4 and Muse Glimmer (AR loads) stage engine lanes and serve continuous batches on the N-request scheduler (a `topology.pp` load keeps the legacy loop). DeepSeek V4 lanes require gfx1151, F32 KV, no drafter and `serve.batch_exact = "off"`. Tool requests keep the singleton grammar. `auto` (default) decides at each load. Qwen4 Flash-Next and Gemma 4 run their allowlisted routes on the engine loop on every arch. On gfx1151 only, these loads also run their allowlisted routes on the engine loop: Qwen4-35B-A3B on a single device (`serve.continuous_batch_size = 1`, AR without a drafter or DFlash2), Maple-Preview, single-device LFM2.5 text loads (dense and MoE, no vision tower), single-device Qwen3.5 text loads (AR and MTP, no vision tower), single-device Muse Glimmer AR loads (no DFlash drafter) and single-device Raon-1-mini loads (AR, or DFlash2 with its speculator). An LFM2.5 load also needs the weight formats of `engine_auto_formats_supported`: Q8_0 embeddings, LM head and MoE router, Q8_0 or MQ4G256 mixer projections and dense FFN weights, and MQ4G256 MoE experts. DeepSeek V4 Flash MQ2R AR runs on the engine on a single gfx1151 with replicated F32 KV, six experts per token and no drafter. Qwen2 AR (arch 7, no speculator) and dots-ocr text AR (arch 8, no speculator) run on the engine loop; dots-ocr, LFM2-VL and Qwen3.5-VL image requests require explicit `engine` and keep the legacy loop under `auto`. Maple-Preview on another arch, LFM2.5 on another arch, on several devices or with other weight formats, LFM2-VL, LFM3, speculative Qwen2 or dots-ocr loads, other DeepSeek V4 loads and every other family (other Qwen4-35B-A3B loads, Qwen3.5 with a DFlash draft, on another arch, with a vision tower or on several devices, Raon-1-mini on another arch, with another speculator or on several devices, Inkling-2-Mini, LLaMA, Mistral, dense Qwen3, and Muse Glimmer with a DFlash drafter, on another arch or on several devices, included) keep their legacy loop; the speculative turns of a Muse Glimmer 1.5 DFlash-2 load run the engine spec loop under every value (HIPF-1623). The arch test reads `gpu.arch`, which honours the `HIPFIRE_TARGET_ARCH` override, so with that override set `auto` follows the override arch (every gfx1151-gated family shares this, HIPF-2259 S3). `engine` runs every allowlisted route on the engine loop. `legacy` keeps every route on its legacy loop; it stays selectable for one release. Every `done` reports `loop`. The load ack's `engine` object tells which routes of the load run on the engine (`ar`, `verify`, with the reason when not), `session_reuse` and the staged `lanes`. On the engine loop, a request that leaves the route it asked for lists each step in `fallback` on its `commit_ready` and `done`, also on a cancel: `{"kind": "no_admission" \| "engine_to_legacy" \| "spec_to_ar" \| "lane_to_resident", "reason": ...}`. A request that took its route has no `fallback`. |
+| `generation.engine_loop` | `"auto"` | `auto`, `engine` or `legacy` (G12). The shared engine loop over the mesh executor serves the allowlisted routes. [Engine loop routes](#engine-loop-routes) lists them for each model family, with the loads that stage engine lanes and the loads that `auto` runs on the engine loop. With `serve.vmm_batch`, engine lanes serve continuous batches on the N-request scheduler (a `topology.pp` load keeps the legacy loop). Tool requests keep the singleton grammar. `auto` (default) decides at each load: a load that the list names for `auto` runs its allowlisted routes on the engine loop, and every other load keeps its legacy loop. The arch test reads `gpu.arch`, which honours the `HIPFIRE_TARGET_ARCH` override, so with that override set `auto` follows the override arch (every gfx1151-gated family shares this, HIPF-2259 S3). `engine` runs every allowlisted route on the engine loop. `legacy` keeps every route on its legacy loop (the list names the exceptions); it stays selectable for one release. Every `done` reports `loop`. The load ack's `engine` object tells which routes of the load run on the engine (`ar`, `verify`, with the reason when not), `session_reuse` and the staged `lanes`. On the engine loop, a request that leaves the route it asked for lists each step in `fallback` on its `commit_ready` and `done`, also on a cancel: `{"kind": "no_admission" \| "engine_to_legacy" \| "spec_to_ar" \| "lane_to_resident", "reason": ...}`. A request that took its route has no `fallback`. |
 | `kernel.flash_partials_batch` | `null` | `null` or int 0–65536; prefill flash-attention scratch multiplier. |
 | `kernel.lm_head_f16` | `"auto"` | `auto`, `native`, `f16`, `f32`, `fp32`, `legacy`, plus numeric compatibility aliases `1`/`0`. |
 | `diagnostic.prompt_heat_limit` | `64` | Maximum token-heat rows. |
@@ -305,6 +305,68 @@ Every field currently read by the centralized `RuntimeConfig` and
 `FeatureFlags` snapshots has a schema mapping and crosses the CLI/daemon
 boundary in the versioned `ProcessConfig`; no child-environment projection is
 used.
+
+### Engine loop routes
+
+Each item names one model family: its allowlisted routes under
+`generation.engine_loop = "engine"`, the loads that stage engine lanes with
+`serve.vmm_batch`, and the loads that `auto` runs on the engine loop. Under
+`auto`, a load or a request that its item does not name keeps its legacy loop.
+`cargo xtask regen` writes this list from the fragments in
+[`docs/engine-loop.d/`](engine-loop.d/README.md). Do not edit the list here:
+change the fragment of the family. `scripts/check-lifecycle.py` fails when the
+list and the fragments differ, or when a fragment does not agree with
+`ENGINE_ROUTES` or `auto_runs_engine` in
+`crates/hipfire-generate/src/engine/mod.rs`.
+
+<!-- engine-loop-routes:begin (generated by scripts/check-lifecycle.py --write from docs/engine-loop.d) -->
+
+- **DeepSeek V4** (arch 9):
+  the allowlisted route is AR on one device, with the G9 forward. With `serve.vmm_batch`, DeepSeek V4 stages engine lanes. The lanes require gfx1151, F32 KV, no drafter and `serve.batch_exact = "off"`. `auto` runs Flash MQ2R AR on the engine loop on a single gfx1151 with replicated F32 KV, six experts per token and no drafter. Other DeepSeek V4 loads keep their legacy loop.
+
+- **dots-ocr** (arch 8):
+  the allowlisted route serves text and image requests. With `serve.vmm_batch`, dots-ocr stages engine lanes. `auto` runs text AR without a speculator on the engine loop on every arch. Image requests require explicit `engine` and keep the legacy loop under `auto`. A load with a speculator keeps its legacy loop.
+
+- **Gemma 4** (arch 13):
+  the allowlisted routes are AR and EAGLE. With `serve.vmm_batch`, Gemma 4 stages engine lanes. `auto` runs Gemma 4 on the engine loop on every arch.
+
+- **Muse Glimmer** (arch 14):
+  the allowlisted routes are AR and its inline DFlash. With `serve.vmm_batch`, its AR loads stage engine lanes. On gfx1151 only, `auto` runs single-device AR loads without a DFlash drafter on the engine loop. A load with a DFlash drafter, on another arch or on several devices keeps its legacy loop. The speculative turns of a Muse Glimmer 1.5 DFlash-2 load run the engine spec loop under every `generation.engine_loop` value (HIPF-1623).
+
+- **Inkling-2-Mini** (arch 24):
+  the allowlisted routes are AR and its DFlash 2 / DSpark speculation on one device. With `serve.vmm_batch`, Inkling-2-Mini stages engine lanes. `auto` keeps Inkling-2-Mini on its legacy loop.
+
+- **LFM2.5 and LFM2-VL** (arch 11):
+  the allowlisted routes are LFM2.5 dense and MoE text AR and n-gram, and LFM2-VL image AR. With `serve.vmm_batch`, LFM2.5 text stages engine lanes. On gfx1151 only, `auto` runs single-device LFM2.5 text loads (dense and MoE, no vision tower) on the engine loop. Such a load also needs the checks of `engine_auto_formats_supported`: the checks of `engine_lane_formats_supported` (model geometry, MoE config and lane formats), then Q8_0 embeddings, LM head and MoE router, Q8_0 or MQ4G256 mixer projections and dense FFN weights, and MQ4G256 MoE experts. An LFM2.5 load on another arch, on several devices or with other weight formats keeps its legacy loop. LFM2-VL keeps its legacy loop under `auto`: its image requests require explicit `engine`.
+
+- **LFM3** (arch 26):
+  the allowlisted route is singleton text AR on text-only loads. `auto` keeps LFM3 on its legacy loop.
+
+- **LLaMA** (arch 0 and arch 1):
+  the allowlisted routes are AR and spec. With `serve.vmm_batch`, LLaMA stages engine lanes. `auto` keeps LLaMA, Mistral and dense Qwen3 loads on their legacy loop.
+
+- **Maple-Preview** (arch 15):
+  the allowlisted route is AR. With `serve.vmm_batch`, Maple-Preview stages engine lanes. On gfx1151 only, `auto` runs Maple-Preview on the engine loop. Maple-Preview on another arch keeps its legacy loop.
+
+- **MiniMax-M2** (arch 10):
+  the allowlisted routes are AR and n-gram. With `serve.vmm_batch`, MiniMax-M2 stages engine lanes. `auto` keeps MiniMax-M2 on its legacy loop.
+
+- **Qwen2** (arch 7):
+  the allowlisted routes are AR and spec. With `serve.vmm_batch`, Qwen2 stages engine lanes. `auto` runs AR without a speculator on the engine loop on every arch. A load with a speculator keeps its legacy loop.
+
+- **Qwen3.5** (arch 5 and arch 6):
+  the allowlisted routes are text AR, DFlash and MTP on one device. With `serve.vmm_batch`, Qwen3.5 stages engine lanes: AR loads, and greedy DFlash and MTP window lanes on the engine lane store. On gfx1151 only, `auto` runs single-device text loads (AR and MTP, no vision tower) on the engine loop. A load with a DFlash draft, on another arch, with a vision tower or on several devices keeps its legacy loop.
+
+- **Qwen3.5-VL** (Qwen3.5 with a vision tower):
+  the allowlisted route is image turns on one device without a drafter: singleton, and with `serve.vmm_batch` on the N-request scheduler, where an image conversation parks in a lane with its 3D M-RoPE phases. Image requests require explicit `engine` and keep the legacy loop under `auto`.
+
+- **Qwen4** (arch 16):
+  the allowlisted routes are AR (text and, without a drafter, one-image Flash-Next turns) and MTP / DFlash2 on a Single load. With `serve.vmm_batch`, Qwen4 stages engine lanes. `auto` runs Flash-Next on the engine loop on every arch. On gfx1151 only, `auto` also runs Qwen4-35B-A3B on a single device (`serve.continuous_batch_size = 1`, AR without a drafter or DFlash2). Other Qwen4 loads keep their legacy loop.
+
+- **Raon-1-mini** (arch 19):
+  the allowlisted routes are AR and DFlash2 on one device. On gfx1151 only, `auto` runs single-device loads (AR, or DFlash2 with its speculator) on the engine loop. Raon-1-mini on another arch, with another speculator or on several devices keeps its legacy loop.
+
+<!-- engine-loop-routes:end -->
 
 ### Experimental developer controls
 
@@ -2298,7 +2360,7 @@ uses ambient variables in engine hot paths.
 | `tp_use_rccl` | `hardware.tp_use_rccl` | `HIPFIRE_TP_USE_RCCL` | unset → RCCL default on; `0`/`false` opt out |
 | `ngram_loop_threshold` | `generation.loop_guard_threshold` | `HIPFIRE_NGRAM_LOOP_THRESHOLD` | **0 (off)** |
 | `ngram_window` | `generation.loop_guard_window` | `HIPFIRE_NGRAM_WINDOW` | 256 |
-| `engine_loop` | `generation.engine_loop` | `HIPFIRE_ENGINE_LOOP` | `auto` (the loads that the `generation.engine_loop` row of [Process-wide hardware and kernel policy](#process-wide-hardware-and-kernel-policy) names run on the engine loop; every other load keeps its legacy loop; dots-ocr, LFM2-VL and Qwen3.5-VL image requests require explicit `engine`; the speculative turns of a Muse Glimmer 1.5 DFlash-2 load run the engine spec loop under every value); `engine` opts every allowlisted route in; `legacy` opts out |
+| `engine_loop` | `generation.engine_loop` | `HIPFIRE_ENGINE_LOOP` | `auto` (the loads that [Engine loop routes](#engine-loop-routes) names for `auto` run on the engine loop; every other load keeps its legacy loop; the list also names the exceptions of each family); `engine` opts every allowlisted route in; `legacy` opts out |
 | `ngram_draft` | `speculation.ngram` | `HIPFIRE_NGRAM_DRAFT` | off |
 | `ngram_k` | `speculation.ngram_k` | `HIPFIRE_NGRAM_DRAFT_K` | 12 |
 | `ngram_min_count` | `speculation.ngram_min_count` | `HIPFIRE_NGRAM_MIN_COUNT` | 2 |

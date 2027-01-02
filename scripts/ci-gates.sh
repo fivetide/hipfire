@@ -50,6 +50,10 @@ run python3 scripts/test_qsa_mrope_position.py
 # md5s, mirrored digests, and every `pin:<kind>/<id>` citation resolves.
 run python3 scripts/check-pins.py --self-test
 run python3 scripts/check-pins.py
+# Lifecycle statuses and generated tables, and the docs/CONFIG.md engine-loop
+# routes list against docs/engine-loop.d, ENGINE_ROUTES and auto_runs_engine
+# (the self-test plants each engine-loop defect).
+run python3 scripts/check-lifecycle.py --self-test
 run python3 scripts/check-lifecycle.py
 run python3 scripts/check-mtp-parity-ratchet.py --self-test
 run python3 scripts/check-mtp-parity-ratchet.py fixture

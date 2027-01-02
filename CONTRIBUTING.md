@@ -112,7 +112,10 @@ the hand-written half only. The developer call-site flags golden, the
 `docs/CONFIG.md` lifecycle table and the `docs/env-vars.md` inventory stay
 committed, because their diff is the review of a changed default or flag;
 the pre-commit hook runs the command and stages them (`cargo xtask regen
---all` also rebuilds the cargo-built flags goldens and TUI snapshots). A
+--all` also rebuilds the cargo-built flags goldens and TUI snapshots). The
+`docs/CONFIG.md` engine-loop routes list is generated too: each model family
+has one fragment in `docs/engine-loop.d/` (see its `README.md`), and an
+engine-loop change edits the fragment of its family, not the list. A
 drift failure in `scripts/ci-gates.sh` names that command. Ratchet
 ceilings, pins, lifecycle labels and the census allowlists stay human
 decisions; the command does not touch them.

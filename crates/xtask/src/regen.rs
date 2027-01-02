@@ -21,7 +21,8 @@
 //!     .gitignore) and the pointer in map.md    check-crate-maps.py <crate>...            check-crate-maps.py --check
 //!   tests/golden/flags-defaults/
 //!     developer-callsites.tsv                  flags-golden-extract.py --write           flags-golden-extract.py
-//!   docs/CONFIG.md lifecycle table,
+//!   docs/CONFIG.md lifecycle table and
+//!     engine-loop routes (docs/engine-loop.d),
 //!   docs/env-vars.md env inventory             check-lifecycle.py --write                check-lifecycle.py
 //! Cargo set (needs a build; inside the one build slot, see slot.rs)
 //!   tests/golden/flags-defaults/*.tsv (rest),
