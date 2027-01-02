@@ -3,8 +3,8 @@
 The [Engine loop routes](../CONFIG.md#engine-loop-routes) list in
 `docs/CONFIG.md` is generated. Do not edit it by hand. Each model family has
 one fragment here. `cargo xtask regen` writes the fragments into the list, in
-file-name order. The pre-commit hook runs the command when a commit changes a
-fragment.
+the order of the file names without `.md` (`qwen35` before `qwen35-vl`). The
+pre-commit hook runs the command when a commit changes a fragment.
 
 A PR that changes what the engine loop does for one family changes only the
 fragment of that family. A new family gets a new fragment. Do not write
@@ -39,6 +39,11 @@ auto gfx1151: maple
   blank line between two families. Thus a change to the body of one family, or
   a new family, does not touch the lines next to the body of another family,
   and git merges two PRs that change two families.
+
+Git cannot merge two shapes in the list: two new families with no family
+between them in the order, and two changes to one fragment. On a conflict in
+the list, keep either side of the list and resolve each fragment. Then run
+`cargo xtask regen`: it writes the list again from the fragments.
 
 The gate is the arch test of `auto_runs_engine` only. A helper can have its
 own arch test, for example `Deepseek4Bundle::engine_auto_supported` admits
