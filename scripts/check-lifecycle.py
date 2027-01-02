@@ -470,7 +470,10 @@ def engine_code(src: str):
         if re.search(rf"\b{p}\b", inner):
             raise ValueError(f"cannot read `{p}` outside a call `{p}.name()`")
         expr = f"{expr[: m.start()]}({m.group(1)} and ({inner})){expr[close:]}"
-    expr = re.sub(r"!(?!=)", " not ", expr.replace("||", " or ").replace("&&", " and "))
+    expr = expr.replace("||", " or ").replace("&&", " and ")
+    # Rust `!x` binds tighter than `==`, Python `not x` looser: keep the operand (a
+    # name with its `.name()` calls) in parentheses. `!(...)` has them already; `!=` stays.
+    expr = re.sub(r"!(?!=)", " not ", re.sub(r"!\s*(\w+(?:\.\w+(?:\(\))?)*)", r"(not \1)", expr))
     try:
         tree = ast.parse(f"({expr})", mode="eval").body  # the parentheses join its lines
     except SyntaxError as e:
@@ -574,6 +577,7 @@ fn auto_runs_engine(a: bool, b: Option<&P>, gpu_arch: &str) -> bool {
             src.replace("    let gfx1151", '    let gfx1151 = gpu_arch == "gfx1100";\n    let gfx1151', 1),
         ),
         ("unbalanced brackets", {}, src.replace("(a && gfx1151)", "((a && gfx1151)")),
+        ("gives never", {}, src.replace("(a && gfx1151)", "(!a && gfx1151)")),
     ]
     for want, changed, code in cases:
         got_frags, got = engine_fragments({"a.md": a, "b.md": b, **changed})
