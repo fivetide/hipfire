@@ -364,7 +364,7 @@ list and the fragments differ, or when a fragment does not agree with
   the allowlisted routes are AR (text and, without a drafter, one-image Flash-Next turns) and MTP / DFlash2 on a Single load. With `serve.vmm_batch`, Qwen4 stages engine lanes. `auto` runs Flash-Next on the engine loop on every arch. On gfx1151 only, `auto` also runs Qwen4-35B-A3B on a single device (`serve.continuous_batch_size = 1`, AR without a drafter or DFlash2). Other Qwen4 loads keep their legacy loop.
 
 - **Raon-1-mini** (arch 19):
-  the allowlisted routes are AR and DFlash2 on one device. On gfx1151 only, `auto` runs single-device loads (AR, or DFlash2 with its speculator) on the engine loop. Raon-1-mini on another arch, with another speculator or on several devices keeps its legacy loop.
+  the allowlisted routes are AR and DFlash2 on one device. With `serve.vmm_batch`, Raon-1-mini stages engine lanes on gfx1151 when one device holds the whole model. DFlash2 window lanes (`serve.batch_spec`) also need the default `speculation.raon_dflash_rollback = "recurrence"`. On gfx1151 only, `auto` runs single-device loads (AR, or DFlash2 with its speculator) on the engine loop. Raon-1-mini on another arch, with another speculator or on several devices keeps its legacy loop.
 
 <!-- engine-loop-routes:end -->
 
