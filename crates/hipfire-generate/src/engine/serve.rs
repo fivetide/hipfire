@@ -648,16 +648,27 @@ fn cold_ar(state: &dyn ArchModel, records: &[LaneRecord], prompt: &[u32]) -> boo
     continued_record(records, prompt).is_none() && state.session_plan(prompt, SessionRoute::Ar) == 0
 }
 
+/// Whether an admitted cold prompt waits for a peer ([`wait_for_peer`]): no
+/// admitted request holds state yet (`started`), and the `active` admitted
+/// requests leave a slot of the batch and a lane free.
+fn peer_wait_open(started: bool, active: usize, max_batch: usize, lanes: usize) -> bool {
+    !started && active < max_batch.min(lanes)
+}
+
+/// Wait up to 1 ms for one more request before `gen_start` when `open`
+/// ([`peer_wait_open`]). A client burst (k prompts sent back to back) then
+/// prefills in one joint forward instead of leaving its last prompt to the
+/// resident state (HIPF-2294).
 fn wait_for_peer(
     inbox: &mut DaemonInbox,
-    active: usize,
+    open: bool,
     prefers_lane_prefill: bool,
     ar_lanes: bool,
     joint_rows: usize,
     rows: usize,
     cold: impl FnOnce() -> bool,
 ) -> Option<DaemonMsg> {
-    if active == 1 && prefers_lane_prefill && ar_lanes && rows <= joint_rows && cold() {
+    if open && prefers_lane_prefill && ar_lanes && rows <= joint_rows && cold() {
         inbox.recv_timeout(Duration::from_millis(1)).ok()
     } else {
         None
@@ -1263,18 +1274,17 @@ impl Driver {
                     let prefers = lanes.prefers_lane_prefill() && lanes.lane_capacity() >= 2;
                     let ar = lanes.ar_lanes();
                     let limit = (peer.joint_rows)(lanes);
-                    peer.received = wait_for_peer(
-                        inbox,
+                    let open = peer_wait_open(
+                        self.core.active().next().is_some(),
                         sched.active_count(),
-                        prefers,
-                        ar,
-                        limit,
-                        prompt.len(),
-                        || {
+                        sched.max_batch,
+                        lanes.lane_capacity(),
+                    );
+                    peer.received =
+                        wait_for_peer(inbox, open, prefers, ar, limit, prompt.len(), || {
                             cold_ar(state, peer.records, &prompt)
                                 && !batch_check_abort_key(&key, ticket.admission)
-                        },
-                    );
+                        });
                 }
             }
         }
@@ -4582,15 +4592,28 @@ mod tests {
     }
 
     #[test]
-    fn only_a_lone_joinable_ar_prompt_takes_the_peer() {
-        for (active, prefers, ar, limit, cold, expected) in [
-            (1, true, true, 8, true, true),
-            (2, true, true, 8, true, false),
-            (1, false, true, 8, true, false),
-            (1, true, false, 8, true, false),
-            (1, true, true, 0, true, false),
-            (1, true, true, 7, true, false),
-            (1, true, true, 8, false, false),
+    fn a_burst_waits_for_its_next_prompt_until_a_request_starts_or_lanes_fill() {
+        // The third prompt of a k=4 burst waits for the fourth (HIPF-2294).
+        assert!(peer_wait_open(false, 3, 4, 4));
+        assert!(peer_wait_open(false, 1, 4, 4));
+        // A request that holds state: decoding lanes never wait.
+        assert!(!peer_wait_open(true, 1, 4, 4));
+        // No slot of the batch or no lane is left.
+        assert!(!peer_wait_open(false, 4, 4, 4));
+        assert!(!peer_wait_open(false, 2, 2, 4));
+        assert!(!peer_wait_open(false, 2, 4, 2));
+    }
+
+    #[test]
+    fn only_an_open_joinable_ar_prompt_takes_the_peer() {
+        for (open, prefers, ar, limit, cold, expected) in [
+            (true, true, true, 8, true, true),
+            (false, true, true, 8, true, false),
+            (true, false, true, 8, true, false),
+            (true, true, false, 8, true, false),
+            (true, true, true, 0, true, false),
+            (true, true, true, 7, true, false),
+            (true, true, true, 8, false, false),
         ] {
             let (tx, rx) = std::sync::mpsc::channel();
             tx.send(DaemonMsg::Regular(
@@ -4598,7 +4621,7 @@ mod tests {
             ))
             .unwrap();
             let mut inbox = DaemonInbox::new(rx);
-            let received = wait_for_peer(&mut inbox, active, prefers, ar, limit, 8, || cold);
+            let received = wait_for_peer(&mut inbox, open, prefers, ar, limit, 8, || cold);
             assert_eq!(received.is_some(), expected);
             assert_eq!(inbox.try_recv().is_ok(), !expected);
         }
